@@ -98,7 +98,7 @@ Item {
 
   /* curl wrapped in bash with a hard byte ceiling via head -c. */
   function httpCmd(maxTimeSecs, url, acceptHeader) {
-    var script = "exec curl -fsS --max-time " + Number(maxTimeSecs) +
+    var script = "exec curl -fsS --globoff --max-time " + Number(maxTimeSecs) +
       " -A " + root.shellQuote(root.userAgent)
     if (acceptHeader) script += " -H " + root.shellQuote("Accept: " + acceptHeader)
     script += " " + root.shellQuote(url) + " | head -c " + root.maxResponseBytes
@@ -124,15 +124,17 @@ Item {
   }
 
   /*
-   Bounded avatar fetch: --max-time caps duration, --max-filesize stops
-   oversized bodies even without Content-Length, --proto pins the transfer
-   to https. Output goes straight to disk (never a text collector, so PNG
-   bytes survive) and only replaces the cache file on success.
+   Bounded avatar fetch: --globoff stops curl from expanding {}[] globs in
+   a remote URL into many transfers, --max-time caps duration,
+   --max-filesize stops oversized bodies even without Content-Length,
+   --proto pins the transfer to https. Output goes straight to disk (never
+   a text collector, so PNG bytes survive) and only replaces the cache file
+   on success.
   */
   function avatarCmd(url, outPath) {
     var tmp = outPath + ".part"
     var script = "mkdir -p " + root.shellQuote(root.cacheDir) +
-      " && curl -fsS --max-time 8 --max-filesize " + root.maxAvatarBytes +
+      " && curl -fsS --globoff --max-time 8 --max-filesize " + root.maxAvatarBytes +
       " --proto '=https' -A " + root.shellQuote(root.userAgent) +
       " -o " + root.shellQuote(tmp) + " " + root.shellQuote(url) +
       " && mv -f " + root.shellQuote(tmp) + " " + root.shellQuote(outPath) +

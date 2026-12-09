@@ -1005,8 +1005,10 @@ text: "✓"
                 anchors.fill: parent
                 asynchronous: true
                 fillMode: Image.PreserveAspectCrop
-                visible: root.currentSite === "chesscom" && root.ccProfile() !== null && root.ccProfile().avatar !== ""
-                source: visible ? root.ccProfile().avatar : ""
+                sourceSize.width: 80
+                sourceSize.height: 80
+                visible: root.currentSite === "chesscom" && service.chessComAvatarSource !== ""
+                source: visible ? service.chessComAvatarSource : ""
               }
             }
 
@@ -1169,8 +1171,10 @@ text: "✓"
                 anchors.fill: parent
                 asynchronous: true
                 fillMode: Image.PreserveAspectCrop
-                visible: root.currentSite === "lichess" && root.currentUser !== ""
-                source: visible ? "https://lichess.org/avatar/" + encodeURIComponent(root.currentUser) : ""
+                sourceSize.width: 80
+                sourceSize.height: 80
+                visible: root.currentSite === "lichess" && service.lichessAvatarSource !== ""
+                source: visible ? service.lichessAvatarSource : ""
               }
             }
 

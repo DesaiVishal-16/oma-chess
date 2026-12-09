@@ -80,6 +80,18 @@ Item {
   readonly property int maxResponseBytes: 4 * 1024 * 1024
   readonly property int maxCacheBytes: 1 * 1024 * 1024
 
+  /*
+   SECURITY: avatars are the only remote images the panel renders. A bare
+   Image.source would fetch from inside the shell with no timeout, no byte
+   ceiling and whatever origin the API supplied. Instead both sites' avatars
+   are downloaded here through the same bounded curl path as other traffic
+   (timeout + size cap + https only) into the cache dir, and the UI binds to
+   the local file. ChessDotCom.js also allowlists the chess.com avatar host.
+  */
+  readonly property int maxAvatarBytes: 256 * 1024
+  property string chessComAvatarSource: ""
+  property string lichessAvatarSource: ""
+
   function shellQuote(s) {
     return "'" + String(s).replace(/'/g, "'\\''") + "'"
   }
@@ -95,6 +107,66 @@ Item {
 
   function overLimit(raw) {
     return raw.length > root.maxResponseBytes
+  }
+
+  /* Stable, filesystem-safe cache key for an avatar URL. */
+  function shortHash(s) {
+    var str = String(s)
+    var h = 5381
+    for (var i = 0; i < str.length; i++)
+      h = ((h << 5) + h + str.charCodeAt(i)) | 0
+    return (h >>> 0).toString(16)
+  }
+
+  /* Encode each path segment; a raw "$HOME with spaces" must still resolve. */
+  function fileUrl(path) {
+    return "file://" + String(path).split("/").map(encodeURIComponent).join("/")
+  }
+
+  /*
+   Bounded avatar fetch: --max-time caps duration, --max-filesize stops
+   oversized bodies even without Content-Length, --proto pins the transfer
+   to https. Output goes straight to disk (never a text collector, so PNG
+   bytes survive) and only replaces the cache file on success.
+  */
+  function avatarCmd(url, outPath) {
+    var tmp = outPath + ".part"
+    var script = "mkdir -p " + root.shellQuote(root.cacheDir) +
+      " && curl -fsS --max-time 8 --max-filesize " + root.maxAvatarBytes +
+      " --proto '=https' -A " + root.shellQuote(root.userAgent) +
+      " -o " + root.shellQuote(tmp) + " " + root.shellQuote(url) +
+      " && mv -f " + root.shellQuote(tmp) + " " + root.shellQuote(outPath) +
+      " || { rm -f " + root.shellQuote(tmp) + "; exit 1; }"
+    return ["bash", "-c", script]
+  }
+
+  /*
+   site: "cc" (chess.com) or "li" (lichess). key namespaces the cache file;
+   url is already origin-checked (chess.com via ChessDotCom.safeAvatarUrl,
+   lichess hardcoded here). The source is published only after curl exits 0,
+   so Image never chases a missing/partial file.
+  */
+  function loadAvatar(site, key, url) {
+    var current = site === "cc" ? root.chessComAvatarSource : root.lichessAvatarSource
+    if (!url) {
+      if (site === "cc") root.chessComAvatarSource = ""
+      else root.lichessAvatarSource = ""
+      return
+    }
+    var path = root.cacheDir + "/avatar-" + site + "-" + root.shortHash(key + "|" + url) + ".img"
+    var source = root.fileUrl(path)
+    /* Same avatar as the one on screen — don't refetch it every round. */
+    if (source === current) return
+    var proc = site === "cc" ? ccAvatarProc : liAvatarProc
+    proc._source = source
+    proc.command = root.avatarCmd(url, path)
+    proc.running = true
+  }
+
+  function avatarDone(proc, code) {
+    if (code !== 0 || !proc._source) return
+    if (proc === ccAvatarProc) root.chessComAvatarSource = proc._source
+    else root.lichessAvatarSource = proc._source
   }
 
   Timer {
@@ -135,6 +207,7 @@ Item {
   onChessComUserChanged: {
     root.chessComData = null
     root.chessComError = ""
+    root.chessComAvatarSource = ""
     ccCacheFile.reload()
     Qt.callLater(function() { if (root.panelVisible) refreshChessCom() })
   }
@@ -143,6 +216,7 @@ Item {
     root.lichessData = null
     root.lichessError = ""
     root.lichessPerfStats = ({})
+    root.lichessAvatarSource = ""
     liCacheFile.reload()
     Qt.callLater(function() { if (root.panelVisible) refreshLichess() })
   }
@@ -275,6 +349,10 @@ Item {
 
     root.chessComData = payload
     root.busyChessCom = false
+    /* Profile (and therefore its avatar URL) may be absent on failed rounds. */
+    if (payload.profile) {
+      root.loadAvatar("cc", payload.user, payload.profile.avatar)
+    }
     if (meaningful) {
       root.ccBackoffUntil = new Date(0)
     } else {
@@ -287,6 +365,19 @@ Item {
   Process {
     id: ensureDirsProc
     command: ["mkdir", "-p", root.cacheDir]
+  }
+
+  /* Avatar downloads are binary; they write to disk, not a StdioCollector. */
+  Process {
+    id: ccAvatarProc
+    property string _source: ""
+    onExited: function(code) { root.avatarDone(ccAvatarProc, code) }
+  }
+
+  Process {
+    id: liAvatarProc
+    property string _source: ""
+    onExited: function(code) { root.avatarDone(liAvatarProc, code) }
   }
 
   Process {
@@ -526,6 +617,11 @@ Item {
 
     root.lichessData = payload
     root.busyLichess = false
+    if (payload.profile && root.lichessUser.trim() !== "") {
+      /* Fixed origin: the username is the only variable part and is encoded. */
+      root.loadAvatar("li", payload.user,
+        "https://lichess.org/avatar/" + encodeURIComponent(root.lichessUser.trim()))
+    }
     if (payload.profile) {
       root.liBackoffUntil = new Date(0)
     } else {
